@@ -14,6 +14,30 @@ pub async fn resolve_streams(bvid: String, cid: u64) -> Result<bilibili::Streams
 }
 
 #[tauri::command]
+pub async fn download_audio(
+    window: tauri::Window,
+    bvid: String,
+    cid: u64,
+    title: String,
+    on_progress: tauri::ipc::Channel<u8>,
+) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+
+    if window.label() != "main" || cid == 0 || bilibili::extract_bvid(&bvid)? != bvid {
+        return Err("无效的下载请求".into());
+    }
+    let dir = window
+        .path()
+        .download_dir()
+        .map_err(|_| "找不到系统下载文件夹")?;
+    let urls = bilibili::download_urls(&bvid, cid).await?;
+    crate::download::save_audio(&dir, &title, urls, |percent| {
+        let _ = on_progress.send(percent);
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn proxy_port() -> Result<u16, String> {
     let port = crate::proxy::port();
     if port == 0 {

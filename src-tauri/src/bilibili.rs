@@ -103,8 +103,11 @@ async fn bili_json(url: &str) -> Result<serde_json::Value, String> {
             // 注意：不要加 Referer——带 Referer 的非浏览器请求会被 WAF 拦截（§2.1）
             .send()
             .await
-            .map_err(|e| format!("网络请求失败: {e}"))?;
-        let v: serde_json::Value = resp.json().await.map_err(|e| format!("响应解析失败: {e}"))?;
+            .map_err(|e| format!("网络请求失败: {}", e.without_url()))?;
+        let v: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("响应解析失败: {}", e.without_url()))?;
         let code = v["code"].as_i64();
         if code == Some(0) {
             return Ok(v);
@@ -276,29 +279,52 @@ pub async fn view(bvid: &str) -> Result<ViewInfo, String> {
     })
 }
 
-/// 解析 DASH 分轨：音频轨注册进代理注册表（官方镜像候选优先），视频轨仅作展示。
-pub async fn streams(bvid: &str, cid: u64) -> Result<StreamsInfo, String> {
-    let v = bili_json(&format!(
+async fn resolve_dash(bvid: &str, cid: u64) -> Result<serde_json::Value, String> {
+    let mut v = bili_json(&format!(
         "https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}&qn=64&fnval=16"
     ))
     .await?;
-    let dash = &v["data"]["dash"];
-    if dash.is_null() {
+    if v["data"]["dash"].is_null() {
         return Err("该内容未返回 DASH 分轨（可能不支持或需要登录）".into());
     }
+    Ok(v["data"]["dash"].take())
+}
+
+fn audio_tracks(dash: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let mut tracks: Vec<_> = dash["audio"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["baseUrl"].as_str().is_some_and(|url| !url.is_empty()))
+        .collect();
+    tracks.sort_by_key(|s| std::cmp::Reverse(s["bandwidth"].as_u64().unwrap_or(0)));
+    tracks
+}
+
+fn audio_urls(track: &serde_json::Value) -> Vec<String> {
+    let backup = track["backupUrl"].as_array().into_iter().flatten();
+    std::iter::once(&track["baseUrl"])
+        .chain(backup)
+        .filter_map(|url| url.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// 下载只取一个兼容 M4A 的音轨，临时地址不注册到播放代理。
+pub(crate) async fn download_urls(bvid: &str, cid: u64) -> Result<Vec<String>, String> {
+    let dash = resolve_dash(bvid, cid).await?;
+    audio_tracks(&dash)
+        .into_iter()
+        .find(|s| s["codecs"].as_str().is_some_and(|codec| codec.starts_with("mp4a")))
+        .map(audio_urls)
+        .ok_or_else(|| "未找到可下载的 M4A 音轨".into())
+}
+
+/// 解析 DASH 分轨：音频轨注册进代理注册表（官方镜像候选优先），视频轨仅作展示。
+pub async fn streams(bvid: &str, cid: u64) -> Result<StreamsInfo, String> {
+    let dash = resolve_dash(bvid, cid).await?;
     let mut audio: Vec<StreamItem> = Vec::new();
-    for s in dash["audio"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
-        let base = s["baseUrl"].as_str().unwrap_or_default().to_string();
-        if base.is_empty() {
-            continue;
-        }
-        let mut urls = vec![base];
-        for b in s["backupUrl"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
-            if let Some(u) = b.as_str() {
-                urls.push(u.to_string());
-            }
-        }
-        let key = crate::proxy::register(urls, "audio");
+    for s in audio_tracks(&dash) {
+        let key = crate::proxy::register(audio_urls(s), "audio");
         audio.push(StreamItem {
             key,
             id: s["id"].as_u64().unwrap_or(0),
@@ -306,7 +332,6 @@ pub async fn streams(bvid: &str, cid: u64) -> Result<StreamsInfo, String> {
             bandwidth: s["bandwidth"].as_u64().unwrap_or(0),
         });
     }
-    audio.sort_by(|a, b| b.bandwidth.cmp(&a.bandwidth));
     let mut video: Vec<VideoItem> = Vec::new();
     for s in dash["video"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
         video.push(VideoItem {

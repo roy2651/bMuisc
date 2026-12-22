@@ -18,7 +18,7 @@ const REFERER: &str = "https://www.bilibili.com/";
 // 风控实测（2026-09-18，详见 docs/m0-findings.md §2.1/§2.2）：媒体 CDN 与 API 规则相反——
 // 官方镜像（upos-sz-*/cn-jstz-*）**必须带 Referer**（否则 403），mcdn PCDN 节点带不带均可。
 // 拉流请求统一带 Referer。
-const CHUNK: u64 = 1024 * 1024; // 开放式 Range 分块大小：1MB
+pub(crate) const CHUNK: u64 = 1024 * 1024; // 开放式 Range 分块大小：1MB
 
 struct Entry {
     urls: Vec<String>,
@@ -43,11 +43,15 @@ fn is_official(url: &str) -> bool {
     url.contains("bilivideo.com") || url.contains("akamaized.net")
 }
 
-/// 登记一条流的全部候选地址（baseUrl + backupUrl），官方镜像优先。
-pub fn register(mut urls: Vec<String>, kind: &'static str) -> String {
+pub(crate) fn prioritize(urls: &mut Vec<String>) {
     urls.dedup();
     urls.sort_by_key(|u| !is_official(u)); // 稳定的官方 CDN 排前
     urls.dedup();
+}
+
+/// 登记一条流的全部候选地址（baseUrl + backupUrl），官方镜像优先。
+pub fn register(mut urls: Vec<String>, kind: &'static str) -> String {
+    prioritize(&mut urls);
     let key = format!("s{}", SEQ.fetch_add(1, Ordering::Relaxed) + 1);
     lock_registry().insert(key.clone(), Entry { urls, _kind: kind });
     key
@@ -74,6 +78,14 @@ fn normalize_range(range: Option<&str>) -> Option<String> {
     }
 }
 
+pub(crate) fn media_client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().user_agent(UA).http1_only()
+}
+
+pub(crate) fn media_request(client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
+    client.get(url).header("Referer", REFERER)
+}
+
 async fn stream(Path(key): Path<String>, headers: HeaderMap) -> Response {
     let entry = lock_registry().get(&key).map(|e| e.urls.clone());
     let urls = match entry {
@@ -88,18 +100,13 @@ async fn stream(Path(key): Path<String>, headers: HeaderMap) -> Response {
         .and_then(|v| v.to_str().ok());
     let upstream_range = normalize_range(range_in);
 
-    let client = reqwest::Client::builder()
-        .user_agent(UA)
-        .http1_only() // 媒体 CDN 同样以 HTTP/1.1 访问，与 API 保持一致
+    let client = media_client()
         .timeout(Duration::from_secs(30))
         .build()
         .expect("proxy client");
 
     for url in urls {
-        let mut req = client
-            .get(&url)
-            .header("Referer", REFERER) // 官方 CDN 无 Referer 返回 403（§2.2）
-            .timeout(Duration::from_secs(120));
+        let mut req = media_request(&client, &url).timeout(Duration::from_secs(120));
         if let Some(r) = &upstream_range {
             req = req.header("Range", r);
         }

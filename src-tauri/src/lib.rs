@@ -3,6 +3,7 @@ use tauri::Manager;
 
 pub mod bilibili; // pub 供集成测试（tests/）直接验证解析链路
 mod commands;
+mod download;
 mod fav;
 mod mini;
 mod proxy;
@@ -85,6 +86,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::resolve_view,
             commands::resolve_streams,
+            commands::download_audio,
             commands::proxy_port,
             commands::login_qr_generate,
             commands::login_qr_poll,

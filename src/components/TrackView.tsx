@@ -1,8 +1,9 @@
 // 歌曲列表主区：全部音乐 / 我的喜欢 / 最近播放 / 歌单详情多种视图共用。
 // 点行 = 用当前浏览列表建立队列并从该曲播放（保存与播放分离，不改歌单）；
-// 行内 ⋯ 菜单：下一首播放 / 加入播放队列 / 添加到歌单 / 从当前歌单移除 / 从最近播放移除 / 在B站看视频；
+// 右键与行内 ⋯ 共用菜单：下一首播放 / 加入播放队列 / 下载音频 / 添加到歌单 / 移除 / 在B站看视频；
 // 红心独立于菜单，直接切换「我的喜欢」。UP 主不作歌手展示：歌名为主，来源次之。
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { useDownloads } from '../audioDownload';
 import { jumpToVideo } from '../videoJump';
 import { keyOf, usePlayer, type LibTrack, type TrackKey } from '../store';
 import { useSession } from '../session';
@@ -17,6 +18,24 @@ import { IconHeart, IconHeartFilled, IconHistory, IconMore, IconMusic, IconPlay,
 interface Row {
   item: LibTrack;
   key: TrackKey;
+}
+
+interface Menu {
+  key: TrackKey;
+  mode: 'main' | 'pick';
+  position: CSSProperties;
+}
+
+function useDownloadLabel(key: TrackKey) {
+  const percent = useDownloads((s) => s.progress[key]);
+  if (percent === undefined) return null;
+  return percent > 0 ? `下载中 ${percent}%` : '下载中…';
+}
+
+// 只有这首歌的进度变化时才刷新该标记，避免每个百分比都重绘整个列表。
+function DownloadStatus({ trackKey }: { trackKey: TrackKey }) {
+  const label = useDownloadLabel(trackKey);
+  return label && <span className="row-download">{label}</span>;
 }
 
 function EqBars() {
@@ -40,7 +59,7 @@ export default function TrackView() {
   const [delKey, setDelKey] = useState<TrackKey | null>(null);
   const [newPlKey, setNewPlKey] = useState<TrackKey | null>(null); // 经新建歌单弹窗添加的曲目
   // 行内菜单：main = 主操作；pick = 选择目标歌单
-  const [menu, setMenu] = useState<{ key: TrackKey; mode: 'main' | 'pick' } | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
   const [headMenu, setHeadMenu] = useState(false);
 
   const viewId = view.kind === 'playlist' ? view.id : '';
@@ -70,16 +89,30 @@ export default function TrackView() {
   // Esc 关闭行内/头部菜单（输入法用 Esc 取消候选词不作数）
   useEffect(() => {
     if (!menu && !headMenu) return;
+    const close = () => {
+      setMenu(null);
+      setHeadMenu(false);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Escape') {
-        setMenu(null);
-        setHeadMenu(false);
-      }
+      if (e.key === 'Escape') close();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+    };
   }, [menu, headMenu]);
+
+  // 右键锚定鼠标，⋯ 锚定按钮，朝视口空间较大的一侧展开。
+  function openRowMenu(key: TrackKey, anchor: DOMRect) {
+    const position = {
+      ...(anchor.left > window.innerWidth / 2 ? { right: window.innerWidth - anchor.right } : { left: anchor.left }),
+      ...(anchor.top > window.innerHeight / 2 ? { bottom: window.innerHeight - anchor.top } : { top: anchor.bottom }),
+    };
+    setMenu({ key, mode: 'main', position });
+  }
 
   // 歌单页「添加音乐」：从该歌单进入解析流程，目标默认本歌单；其他页面走上次目标
   function addMusic() {
@@ -273,7 +306,14 @@ export default function TrackView() {
             const fav = favs.includes(r.key);
             const active = r.key === currentKey;
             return (
-              <li key={r.key} className={`queue-row${active ? ' active' : ''}`}>
+              <li
+                key={r.key}
+                className={`queue-row${active ? ' active' : ''}`}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (!menu) openRowMenu(r.key, new DOMRect(e.clientX, e.clientY));
+                }}
+              >
                 <span className="row-index">{active && playing ? <EqBars /> : <span className="row-num">{i + 1}</span>}</span>
                 <ThumbImg className="row-cover" cover={r.item.cover} size="sm" loading="lazy" />
                 <button className="row-main" onClick={() => s.playFrom(source, r.key)} title={`播放：${r.item.title}（用此列表替换队列）`}>
@@ -284,6 +324,7 @@ export default function TrackView() {
                     {r.item.source ? ` · ${r.item.source}` : ''}
                   </span>
                 </button>
+                <DownloadStatus trackKey={r.key} />
                 <span className="row-dur">{fmtDur(r.item.duration)}</span>
                 <span className="row-actions">
                   <button
@@ -293,17 +334,20 @@ export default function TrackView() {
                   >
                     {fav ? <IconHeartFilled size={14} /> : <IconHeart size={14} />}
                   </button>
-                  <button title="更多操作" onClick={() => setMenu(menu?.key === r.key ? null : { key: r.key, mode: 'main' })}>
+                  <button
+                    title="更多操作"
+                    onClick={(e) => (menu?.key === r.key ? setMenu(null) : openRowMenu(r.key, e.currentTarget.getBoundingClientRect()))}
+                  >
                     <IconMore size={14} />
                   </button>
                 </span>
                 {menu?.key === r.key && (
                   <RowMenu
-                    mode={menu.mode}
+                    menu={menu}
                     plView={view.kind === 'playlist'}
                     recentView={view.kind === 'recent'}
                     libView={view.kind === 'all'}
-                    onMain={() => setMenu({ key: r.key, mode: 'pick' })}
+                    onMain={() => setMenu({ ...menu, mode: 'pick' })}
                     onPick={pickTarget}
                     onNew={() => {
                       setMenu(null);
@@ -318,6 +362,10 @@ export default function TrackView() {
                       const item = lib[r.key];
                       if (item) s.enqueue(item);
                       setMenu(null);
+                    }}
+                    onDownload={() => {
+                      setMenu(null);
+                      void useDownloads.getState().download(r.item);
                     }}
                     onRemoveFromPl={() => {
                       if (view.kind === 'playlist') s.removeFromPlaylist(view.id, r.key);
@@ -389,9 +437,9 @@ export default function TrackView() {
   );
 }
 
-// 行内菜单主体（相对行定位；透明遮罩兜底点击关闭）
+// 行内菜单主体（相对视口定位，避免被列表滚动容器裁切）
 function RowMenu(props: {
-  mode: 'main' | 'pick';
+  menu: Menu;
   plView: boolean;
   recentView: boolean;
   libView: boolean;
@@ -400,17 +448,19 @@ function RowMenu(props: {
   onNew: () => void;
   onNext: () => void;
   onEnqueue: () => void;
+  onDownload: () => void;
   onRemoveFromPl: () => void;
   onRemoveFromRecent: () => void;
   onRemoveFromLib: () => void;
   onOpen: () => void;
   onClose: () => void;
 }) {
-  if (props.mode === 'pick') {
+  const downloadLabel = useDownloadLabel(props.menu.key);
+  if (props.menu.mode === 'pick') {
     return (
       <>
         <div className="menu-mask" onClick={props.onClose} />
-        <div className="row-menu">
+        <div className="row-menu" style={props.menu.position}>
           <PlaylistPicker onPick={props.onPick} onNew={props.onNew} />
         </div>
       </>
@@ -419,9 +469,10 @@ function RowMenu(props: {
   return (
     <>
       <div className="menu-mask" onClick={props.onClose} />
-      <div className="row-menu">
+      <div className="row-menu" style={props.menu.position}>
         <button onClick={props.onNext}>下一首播放</button>
         <button onClick={props.onEnqueue}>加入播放队列</button>
+        <button onClick={props.onDownload} disabled={downloadLabel !== null}>{downloadLabel ?? '下载音频'}</button>
         <button onClick={props.onMain}>添加到歌单</button>
         {props.plView && (
           <button className="danger" onClick={props.onRemoveFromPl}>

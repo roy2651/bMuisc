@@ -1,6 +1,6 @@
 // Tauri Command 封装与数据类型（与 Rust 侧 serde camelCase 对应）
 
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 
 export interface PageInfo {
   page: number;
@@ -57,6 +57,11 @@ export function resolveView(input: string): Promise<ViewInfo> {
 
 export function resolveStreams(bvid: string, cid: number): Promise<StreamsInfo> {
   return invoke('resolve_streams', { bvid, cid });
+}
+
+export function saveAudio(bvid: string, cid: number, title: string, report: (percent: number) => void): Promise<string> {
+  const onProgress = new Channel<number>(report);
+  return invoke<string>('download_audio', { bvid, cid, title, onProgress });
 }
 
 export function proxyPort(): Promise<number> {

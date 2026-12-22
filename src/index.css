@@ -339,7 +339,13 @@ img { -webkit-user-drag: none; }
   gap: 1px;
   animation: rise 0.12s ease;
 }
-.queue-row .row-menu { right: 8px; }
+.queue-row .row-menu {
+  position: fixed;
+  inset: auto;
+  max-width: min(320px, calc(50vw - 8px));
+  max-height: calc(50vh - 32px);
+  overflow-y: auto;
+}
 .head-menu { top: calc(100% + 6px); right: 0; }
 .row-menu > button {
   background: none;
@@ -352,7 +358,8 @@ img { -webkit-user-drag: none; }
   cursor: pointer;
   white-space: nowrap;
 }
-.row-menu > button:hover { background: var(--panel-hover); color: var(--text); }
+.row-menu > button:hover:not(:disabled) { background: var(--panel-hover); color: var(--text); }
+.row-menu > button:disabled { color: #ffc2d5; cursor: default; }
 .row-menu > button.danger { color: #ff9a9a; }
 .row-menu > button.danger:hover { background: rgba(122, 34, 34, 0.3); }
 .row-menu.new-pl { padding: 10px; gap: 8px; }
@@ -757,6 +764,7 @@ img { -webkit-user-drag: none; }
 .row-title { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-sub { font-size: 12px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-dur { font-size: 12px; color: var(--text3); flex: none; font-variant-numeric: tabular-nums; }
+.row-download { font-size: 12px; color: #ffc2d5; flex: none; font-variant-numeric: tabular-nums; }
 
 .row-actions { display: none; gap: 2px; flex: none; }
 /* 悬停或键盘聚焦行内任一元素时都显示操作钮（隐藏元素不进 Tab 序列，纯 hover 会让键盘无法触达）。
