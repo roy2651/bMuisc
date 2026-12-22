@@ -45,7 +45,11 @@
 
 ## 当前进度
 
-截至 2026-10-16，版本基线为 **v0.5.4**（v0.5.2 完成队列去重与删除级联 `6e8e2e8`，v0.5.3 新增「在B站看视频」原视频跳转 `1e3901d`，v0.5.4 修复更新弹窗下载假进度 `ed822fe`；package.json / Cargo.toml / Tauri 配置一致）。此处描述仓库实现进度；远程 Release 与安装包状态以 [Releases](https://github.com/roy2651/bMuisc/releases) 为准。
+截至 2026-12-22，版本基线为 **v0.5.5**（v0.5.2 完成队列去重与删除级联 `6e8e2e8`，v0.5.3 新增「在B站看视频」原视频跳转 `1e3901d`，v0.5.4 修复更新弹窗下载假进度 `ed822fe`；package.json / Cargo.toml / Tauri 配置一致）。此处描述仓库实现进度；远程 Release 与安装包状态以 [Releases](https://github.com/roy2651/bMuisc/releases) 为准。
+
+v0.5.5 新增单曲音频下载（`76a2514`）。右键或点击曲目行的「⋯」可将所选分 P 保存为 M4A。macOS Apple Silicon 已用隔离目录完成实网下载、重名保存及完整解码验证。Windows 实机下载待验收。
+
+本版还修复了输入提示不消失的问题（`d04108c`）。空输入或无效 BV 号的提示在最后一次提交 3 秒后自动消失，编辑时立即清除。
 
 桌面端已实现：
 
